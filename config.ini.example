@@ -1,0 +1,44 @@
+[database]
+; Если удобнее указать готовую строку подключения, заполните connection_string.
+; В этом случае остальные параметры БД можно оставить как пример.
+connection_string =
+
+driver = ODBC Driver 18 for SQL Server
+server = localhost
+database = ASU_VUZ
+
+; Для Windows-аутентификации оставьте trusted_connection = yes.
+; Для SQL-аутентификации поставьте no и заполните username/password.
+trusted_connection = yes
+username =
+password =
+
+encrypt = yes
+trust_server_certificate = yes
+timeout = 30
+
+[paths]
+output_dir = output
+errors_log = errors.log
+
+; Шаблоны Excel не обязательны: программа сама создает файлы с заголовками.
+; Если появятся официальные шаблоны, укажите пути и включите use_templates.
+student_card_template =
+grade_book_template =
+use_templates = false
+template_start_row = 2
+
+[export]
+date_format = DD.MM.YYYY
+
+; true: оценки берутся через EXEC sp_GetStudentGrades ?
+; false: оценки берутся прямым SELECT из GradeRecords
+use_stored_procedure = true
+
+[validation]
+; В реальных данных отчество может отсутствовать. Для строгой проверки ФИО оставьте true.
+require_middle_name = true
+
+; Поля дат, которые должны быть заполнены. Если нужно проверять только формат,
+; но не обязательность, оставьте пустое значение.
+required_date_fields = birthDate,enrollmentDate,orderDate
