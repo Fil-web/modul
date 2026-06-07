@@ -1,0 +1,33 @@
+services:
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2019-latest
+    platform: linux/amd64
+    container_name: modul-mssql
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD before docker compose up}"
+    ports:
+      - "1433:1433"
+    volumes:
+      - modul_mssql_data:/var/opt/mssql
+      - "${BACKUP_DIR:-/Users/fil/Desktop/general}:/backup:ro"
+
+  web:
+    build: .
+    container_name: modul-web
+    restart: unless-stopped
+    depends_on:
+      - mssql
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - ./.runtime/config.ini:/app/config.ini:ro
+      - ./output:/app/output
+      - ./xlsx_templates:/app/xlsx_templates:ro
+
+volumes:
+  modul_mssql_data:
+    external: true
+    name: modul_mssql_data

@@ -2,6 +2,7 @@
 .agents
 .codex
 .venv
+.runtime
 __pycache__
 *.pyc
 *.pyo
@@ -9,6 +10,8 @@ __pycache__
 output
 .vscode
 config.ini
+config.docker.ini
+.mssql-sa-password
 *.xlsx
 *.xls
 *.docx

@@ -17,6 +17,14 @@ encrypt = yes
 trust_server_certificate = yes
 timeout = 30
 
+[connection_profile]
+; mode = local | static | dhcp | manual | connection_string
+mode = dhcp
+host = localhost
+port =
+instance = SQLEXPRESS
+server = localhost\SQLEXPRESS
+
 [paths]
 output_dir = output
 errors_log = errors.log

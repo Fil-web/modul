@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT_DIR"
+
+PROJECT_NAME="${PROJECT_NAME:-modul}"
+
+if (($# > 0)); then
+  echo "Usage: ./stop" >&2
+  echo "Stops Docker services but keeps the SQL Server data volume." >&2
+  exit 2
+fi
+
+if ! docker info >/dev/null 2>&1; then
+  echo "Docker is not running. Nothing to stop."
+  exit 0
+fi
+
+docker compose -p "$PROJECT_NAME" down
+
+echo
+echo "Service stopped. SQL Server data is kept in Docker volume modul_mssql_data."

@@ -1,66 +1,76 @@
 # Docker-запуск
 
-Docker здесь нужен как стабильная замена локальному `.venv`: Python, зависимости и
-ODBC Driver 18 устанавливаются внутри контейнера.
+Проект запускается как локальный сервис через Docker Compose:
 
-## Важные ограничения
+- `mssql` — Microsoft SQL Server 2019 Developer с постоянным volume `modul_mssql_data`;
+- `web` — веб-интерфейс модуля на Python/Flask.
 
-- `localhost` внутри контейнера не указывает на Windows-хост. Для SQL Server на
-  этом же компьютере используйте `host.docker.internal\SQLEXPRESS` или
-  `host.docker.internal,1433`.
-- `trusted_connection = yes` из Linux-контейнера обычно не работает без Kerberos.
-  Для Docker-пути проще включить SQL-аутентификацию в SQL Server и создать
-  отдельного пользователя для базы `Academia`.
-- Пути к Excel-шаблонам должны быть контейнерными, например
-  `/app/xlsx_templates/student_card.xlsx`.
+## Команды
 
-## Подготовка
-
-1. Скопируйте пример compose-файла:
-
-   ```powershell
-   Copy-Item docker-compose.example.yml docker-compose.yml
-   ```
-
-2. Скопируйте Docker-конфиг:
-
-   ```powershell
-   Copy-Item config.docker.ini.example config.docker.ini
-   ```
-
-3. Заполните в `config.docker.ini`:
-
-   - `server`
-   - `database`
-   - `username`
-   - `password`
-
-4. Создайте папку `xlsx_templates` рядом с проектом и положите туда шаблоны:
-
-   - `student_card.xlsx`
-   - `grade_book.xlsx`
-
-## Запуск
-
-```powershell
-docker compose up --build
+```bash
+./start
 ```
 
-Откройте:
+Поднимает Docker Desktop при необходимости, запускает SQL Server, восстанавливает
+backup `Academia_Thursday_Clean.bak` при первом запуске, создает SQL-логин
+приложения и открывает веб-сервис на `http://127.0.0.1:8000`.
+
+```bash
+./refresh
+```
+
+Обновляет Docker-образ веб-приложения, подтягивает образ SQL Server и
+перезапускает сервисы.
+
+```bash
+./stop
+```
+
+Останавливает контейнеры `modul-web` и `modul-mssql`, но не удаляет volume с
+базой.
+
+## Переменные
+
+По умолчанию используется backup:
 
 ```text
-http://127.0.0.1:8000
+/Users/fil/Desktop/general/Academia_Thursday_Clean.bak
 ```
 
-Результаты будут появляться в папке `output` проекта.
+Если файл лежит в другом месте:
 
-## Быстрая диагностика SQL Server
+```bash
+BACKUP_PATH=/path/to/Academia.bak ./start
+```
 
-Если контейнер не подключается к базе:
+Если порт `8000` занят:
 
-- проверьте, что в SQL Server включен TCP/IP;
-- проверьте порт SQL Server, часто это `1433`, но у `SQLEXPRESS` может быть
-  динамический порт;
-- попробуйте в `config.docker.ini` заменить
-  `host.docker.internal\SQLEXPRESS` на `host.docker.internal,1433`;
-- убедитесь, что SQL-логин имеет права читать базу `Academia`.
+```bash
+APP_PORT=8010 ./start
+```
+
+## Конфиги
+
+Ручное редактирование Docker-конфига не требуется. `./start` генерирует
+`.runtime/config.ini` из локального `config.ini` и меняет адрес SQL Server на
+контейнерный `mssql,1433`.
+
+Локальные файлы с паролями и runtime-конфигами исключены из git:
+
+- `config.ini`;
+- `.mssql-sa-password`;
+- `.runtime/`;
+- `config.docker.ini`.
+
+## Управление
+
+```bash
+./stop
+docker compose -p modul ps
+docker compose -p modul logs -f web
+docker compose -p modul logs -f mssql
+docker compose -p modul down
+```
+
+Команда `down` останавливает контейнеры, но не удаляет volume с базой. Данные
+остаются в `modul_mssql_data`.

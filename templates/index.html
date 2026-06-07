@@ -98,8 +98,30 @@
           </div>
           <form class="connection-form" id="databaseForm">
             <label>
+              <span>Режим подключения</span>
+              <select id="dbConnectionMode" name="connection_mode">
+                <option value="local">Локальный сервис</option>
+                <option value="static">Статический IP/порт</option>
+                <option value="dhcp">DHCP / имя компьютера</option>
+                <option value="manual">SERVER вручную</option>
+                <option value="connection_string">Connection string</option>
+              </select>
+            </label>
+            <label class="wide-field">
               <span>ODBC-драйвер</span>
               <input id="dbDriver" name="driver" type="text" autocomplete="off" placeholder="ODBC Driver 17 for SQL Server">
+            </label>
+            <label data-connection-field="host">
+              <span>Host / IP</span>
+              <input id="dbHost" name="host" type="text" autocomplete="off" placeholder="localhost">
+            </label>
+            <label data-connection-field="port">
+              <span>Порт</span>
+              <input id="dbPort" name="port" type="number" min="1" max="65535" step="1" placeholder="1433">
+            </label>
+            <label data-connection-field="instance">
+              <span>Экземпляр</span>
+              <input id="dbInstance" name="instance" type="text" autocomplete="off" placeholder="SQLEXPRESS">
             </label>
             <label>
               <span>SQL Server</span>
@@ -123,7 +145,7 @@
             </label>
             <label>
               <span>Пароль SQL Server</span>
-              <input id="dbPassword" name="password" type="password" autocomplete="current-password" placeholder="оставьте пустым, чтобы не менять">
+              <input id="dbPassword" name="password" type="password" autocomplete="current-password" placeholder="не менять">
             </label>
             <label>
               <span>Encrypt</span>

@@ -27,7 +27,8 @@ body {
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
 }
 
@@ -402,7 +403,8 @@ h2 {
   font-weight: 800;
 }
 
-.connection-form input {
+.connection-form input,
+.connection-form select {
   width: 100%;
   min-height: 38px;
   border: 1px solid var(--line);
@@ -414,9 +416,14 @@ h2 {
   font-weight: 600;
 }
 
-.connection-form input:focus {
+.connection-form input:focus,
+.connection-form select:focus {
   outline: 2px solid rgba(37, 99, 235, 0.18);
   border-color: #94b4ff;
+}
+
+.connection-form label[hidden] {
+  display: none;
 }
 
 .checkbox-field {
@@ -432,6 +439,10 @@ h2 {
 }
 
 .connection-string-field {
+  grid-column: span 2;
+}
+
+.wide-field {
   grid-column: span 2;
 }
 

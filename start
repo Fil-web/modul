@@ -1,0 +1,340 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT_DIR"
+
+PROJECT_NAME="${PROJECT_NAME:-modul}"
+APP_PORT="${APP_PORT:-8000}"
+DB_NAME="${DB_NAME:-academia}"
+BACKUP_PATH="${BACKUP_PATH:-/Users/fil/Desktop/general/Academia_Thursday_Clean.bak}"
+
+REBUILD=0
+PULL=0
+for arg in "$@"; do
+  case "$arg" in
+    --rebuild) REBUILD=1 ;;
+    --pull) PULL=1 ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      echo "Usage: ./start [--pull] [--rebuild]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+compose() {
+  docker compose -p "$PROJECT_NAME" "$@"
+}
+
+ensure_docker() {
+  if docker info >/dev/null 2>&1; then
+    return
+  fi
+
+  if [[ "$(uname -s)" == "Darwin" ]] && [[ -d /Applications/Docker.app ]]; then
+    echo "Starting Docker Desktop..."
+    open -a Docker
+  fi
+
+  echo "Waiting for Docker..."
+  for _ in {1..90}; do
+    if docker info >/dev/null 2>&1; then
+      return
+    fi
+    sleep 2
+  done
+
+  echo "Docker is not ready. Open Docker Desktop and run ./start again." >&2
+  exit 1
+}
+
+ensure_secret() {
+  if [[ ! -f .mssql-sa-password ]]; then
+    umask 077
+    python3 - <<'PY' > .mssql-sa-password
+import secrets
+import string
+
+alphabet = string.ascii_letters + string.digits
+print("Aa1!" + "".join(secrets.choice(alphabet) for _ in range(20)))
+PY
+  fi
+  export MSSQL_SA_PASSWORD
+  MSSQL_SA_PASSWORD="$(tr -d "\r\n" < .mssql-sa-password)"
+}
+
+generate_runtime_config() {
+  mkdir -p .runtime output xlsx_templates
+  export DB_NAME
+
+  python3 - <<'PY'
+import configparser
+import os
+from pathlib import Path
+
+source = Path("config.ini")
+target = Path(".runtime/config.ini")
+
+parser = configparser.ConfigParser()
+if source.exists():
+    parser.read(source, encoding="utf-8")
+
+for section in ("database", "paths", "export", "database_dump", "validation", "connection_profile"):
+    if not parser.has_section(section):
+        parser.add_section(section)
+
+database = parser["database"]
+username = os.environ.get("APP_DB_USER") or database.get("username", "").strip() or "admin"
+password = os.environ.get("APP_DB_PASSWORD") or database.get("password", "")
+if not password:
+    raise SystemExit("Database password is empty. Set it in config.ini once or run with APP_DB_PASSWORD=...")
+
+database["connection_string"] = ""
+database["driver"] = database.get("driver", "ODBC Driver 18 for SQL Server").strip() or "ODBC Driver 18 for SQL Server"
+database["server"] = "mssql,1433"
+database["database"] = os.environ.get("DB_NAME", database.get("database", "academia")).strip() or "academia"
+database["trusted_connection"] = "no"
+database["username"] = username
+database["password"] = password
+database["encrypt"] = database.get("encrypt", "yes").strip() or "yes"
+database["trust_server_certificate"] = database.get("trust_server_certificate", "yes").strip() or "yes"
+database["timeout"] = database.get("timeout", "30").strip() or "30"
+
+profile = parser["connection_profile"]
+profile["mode"] = "static"
+profile["host"] = "mssql"
+profile["port"] = "1433"
+profile["instance"] = ""
+profile["server"] = "mssql,1433"
+
+paths = parser["paths"]
+paths["output_dir"] = "output"
+paths["errors_log"] = "output/errors.log"
+paths["student_card_template"] = paths.get("student_card_template", "").strip()
+paths["grade_book_template"] = paths.get("grade_book_template", "").strip()
+paths["use_templates"] = paths.get("use_templates", "false").strip() or "false"
+paths["template_start_row"] = paths.get("template_start_row", "2").strip() or "2"
+
+export = parser["export"]
+export["date_format"] = export.get("date_format", "DD.MM.YYYY").strip() or "DD.MM.YYYY"
+export["use_stored_procedure"] = export.get("use_stored_procedure", "true").strip() or "true"
+
+dump = parser["database_dump"]
+dump["enabled"] = dump.get("enabled", "false").strip() or "false"
+dump["output_file"] = dump.get("output_file", "academia_dump_{date}.xlsx").strip() or "academia_dump_{date}.xlsx"
+dump["include_tables"] = dump.get("include_tables", "").strip()
+dump["exclude_tables"] = dump.get("exclude_tables", "").strip()
+dump["row_limit"] = dump.get("row_limit", "0").strip() or "0"
+
+validation = parser["validation"]
+validation["require_middle_name"] = validation.get("require_middle_name", "true").strip() or "true"
+validation["required_date_fields"] = validation.get(
+    "required_date_fields", "birthDate,enrollmentDate,orderDate"
+).strip()
+
+target.parent.mkdir(parents=True, exist_ok=True)
+with target.open("w", encoding="utf-8") as config_file:
+    parser.write(config_file)
+PY
+}
+
+runtime_value() {
+  local key="$1"
+  python3 - "$key" <<'PY'
+import configparser
+import sys
+
+parser = configparser.ConfigParser()
+parser.read(".runtime/config.ini", encoding="utf-8")
+print(parser["database"].get(sys.argv[1], ""))
+PY
+}
+
+prepare_backup_env() {
+  export BACKUP_DIR BACKUP_FILE
+  BACKUP_DIR="$(cd "$(dirname "$BACKUP_PATH")" && pwd)"
+  BACKUP_FILE="$(basename "$BACKUP_PATH")"
+}
+
+ensure_volume() {
+  docker volume create modul_mssql_data >/dev/null
+}
+
+migrate_legacy_mssql_container() {
+  if ! docker ps -a --format "{{.Names}}" | grep -qx "modul-mssql"; then
+    return 0
+  fi
+
+  local label
+  label="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' modul-mssql 2>/dev/null || true)"
+  if [[ "$label" == "$PROJECT_NAME" ]]; then
+    return 0
+  fi
+
+  echo "Migrating existing modul-mssql container to docker compose..."
+  docker stop modul-mssql >/dev/null 2>&1 || true
+  docker rm modul-mssql >/dev/null
+}
+
+stop_local_dev_server_on_port() {
+  local pids pid command
+  pids="$(lsof -tiTCP:"$APP_PORT" -sTCP:LISTEN 2>/dev/null || true)"
+  [[ -n "$pids" ]] || return 0
+
+  for pid in $pids; do
+    command="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+    if [[ "$command" == *"web_app.py"* ]]; then
+      echo "Stopping local dev web server on port $APP_PORT..."
+      kill "$pid" >/dev/null 2>&1 || true
+    elif [[ "$command" != *"com.docker"* ]] && [[ "$command" != *"docker"* ]]; then
+      echo "Port $APP_PORT is busy: $command" >&2
+      echo "Stop that process or run with APP_PORT=another_port ./start" >&2
+      exit 1
+    fi
+  done
+}
+
+sqlcmd_sa() {
+  compose exec -T -e SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" mssql \
+    /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C "$@"
+}
+
+wait_for_sql() {
+  echo "Waiting for SQL Server..."
+  for _ in {1..90}; do
+    if sqlcmd_sa -b -Q "SET NOCOUNT ON; SELECT 1;" >/dev/null 2>&1; then
+      return
+    fi
+    sleep 2
+  done
+
+  echo "SQL Server did not become ready." >&2
+  compose logs --tail=120 mssql >&2 || true
+  exit 1
+}
+
+database_exists() {
+  local result
+  result="$(sqlcmd_sa -h -1 -W -Q "SET NOCOUNT ON; SELECT CASE WHEN DB_ID(N'${DB_NAME}') IS NULL THEN 0 ELSE 1 END;" | tr -d "[:space:]")"
+  [[ "$result" == "1" ]]
+}
+
+restore_database_if_needed() {
+  if database_exists; then
+    echo "Database $DB_NAME already exists."
+    return
+  fi
+
+  if [[ ! -f "$BACKUP_PATH" ]]; then
+    echo "Database $DB_NAME is missing and backup was not found:" >&2
+    echo "$BACKUP_PATH" >&2
+    echo "Run with BACKUP_PATH=/path/to/file.bak ./start" >&2
+    exit 1
+  fi
+
+  echo "Restoring $DB_NAME from $BACKUP_PATH..."
+  local filelist data_logical log_logical
+  filelist="$(sqlcmd_sa -b -W -s "|" -Q "RESTORE FILELISTONLY FROM DISK = N'/backup/${BACKUP_FILE}';")"
+  data_logical="$(awk -F'|' '$3 == "D" {gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1; exit}' <<<"$filelist")"
+  log_logical="$(awk -F'|' '$3 == "L" {gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1; exit}' <<<"$filelist")"
+
+  if [[ -z "$data_logical" || -z "$log_logical" ]]; then
+    echo "Could not read logical file names from backup." >&2
+    echo "$filelist" >&2
+    exit 1
+  fi
+
+  sqlcmd_sa -b \
+    -v DbName="$DB_NAME" BackupFile="$BACKUP_FILE" DataLogical="$data_logical" LogLogical="$log_logical" <<'SQL'
+RESTORE DATABASE [$(DbName)]
+FROM DISK = N'/backup/$(BackupFile)'
+WITH
+    MOVE N'$(DataLogical)' TO N'/var/opt/mssql/data/$(DbName).mdf',
+    MOVE N'$(LogLogical)' TO N'/var/opt/mssql/data/$(DbName)_log.ldf',
+    REPLACE,
+    RECOVERY,
+    STATS = 10;
+GO
+SQL
+}
+
+ensure_app_login() {
+  local app_user app_password
+  app_user="$(runtime_value username)"
+  app_password="$(runtime_value password)"
+
+  echo "Ensuring SQL login $app_user..."
+  sqlcmd_sa -b -v DbName="$DB_NAME" AppUser="$app_user" AppPassword="$app_password" <<'SQL'
+DECLARE @login sysname = N'$(AppUser)';
+DECLARE @password nvarchar(128) = N'$(AppPassword)';
+DECLARE @database sysname = N'$(DbName)';
+DECLARE @sql nvarchar(max);
+
+IF SUSER_ID(@login) IS NULL
+    SET @sql = N'CREATE LOGIN ' + QUOTENAME(@login) + N' WITH PASSWORD = ' + QUOTENAME(@password, '''') + N', CHECK_POLICY = OFF, CHECK_EXPIRATION = OFF';
+ELSE
+    SET @sql = N'ALTER LOGIN ' + QUOTENAME(@login) + N' WITH PASSWORD = ' + QUOTENAME(@password, '''') + N', CHECK_POLICY = OFF, CHECK_EXPIRATION = OFF; ALTER LOGIN ' + QUOTENAME(@login) + N' ENABLE';
+EXEC(@sql);
+
+SET @sql = N'USE ' + QUOTENAME(@database) + N';
+IF USER_ID(N' + QUOTENAME(@login, '''') + N') IS NULL
+    CREATE USER ' + QUOTENAME(@login) + N' FOR LOGIN ' + QUOTENAME(@login) + N';
+IF IS_ROLEMEMBER(N''db_owner'', N' + QUOTENAME(@login, '''') + N') = 0
+    ALTER ROLE db_owner ADD MEMBER ' + QUOTENAME(@login) + N';';
+EXEC(@sql);
+GO
+SQL
+}
+
+start_services() {
+  if (( PULL )); then
+    compose pull mssql
+  fi
+
+  compose up -d mssql
+  wait_for_sql
+  restore_database_if_needed
+  ensure_app_login
+
+  if (( REBUILD )); then
+    compose up -d --build --force-recreate web
+  else
+    compose up -d web
+  fi
+}
+
+wait_for_web() {
+  echo "Waiting for web service..."
+  for _ in {1..45}; do
+    if curl -fsS "http://127.0.0.1:${APP_PORT}/api/config" >/dev/null 2>&1; then
+      return
+    fi
+    sleep 2
+  done
+
+  echo "Web service did not become ready." >&2
+  compose logs --tail=120 web >&2 || true
+  exit 1
+}
+
+print_summary() {
+  echo
+  echo "Service is ready:"
+  echo "  Web UI:     http://127.0.0.1:${APP_PORT}"
+  echo "  SQL Server: localhost,1433"
+  echo "  Database:   ${DB_NAME}"
+  echo
+  compose ps
+}
+
+ensure_docker
+ensure_secret
+generate_runtime_config
+prepare_backup_env
+ensure_volume
+migrate_legacy_mssql_container
+stop_local_dev_server_on_port
+start_services
+wait_for_web
+print_summary

@@ -5,6 +5,11 @@ const clearLogButton = document.querySelector("#clearLogButton");
 const databaseForm = document.querySelector("#databaseForm");
 const saveDatabaseButton = document.querySelector("#saveDatabaseButton");
 const databaseFormStatus = document.querySelector("#databaseFormStatus");
+const dbConnectionMode = document.querySelector("#dbConnectionMode");
+const dbHost = document.querySelector("#dbHost");
+const dbPort = document.querySelector("#dbPort");
+const dbInstance = document.querySelector("#dbInstance");
+const dbServer = document.querySelector("#dbServer");
 const statusPill = document.querySelector("#statusPill");
 const progressBar = document.querySelector("#progressBar");
 const progressRing = document.querySelector("#progressRing");
@@ -92,10 +97,11 @@ function renderConfig(data) {
 
   const config = data.config;
   const dbCheck = data.db_check;
-  fillDatabaseForm(config.database_settings || config);
+  fillDatabaseForm(config.database_settings || config, config.connection_profile || {});
   const rows = [
     ["Проверка подключения", dbCheck?.message || "не выполнялась"],
     ["Файл настроек", config.config_path],
+    ["Режим подключения", connectionModeLabel(config.connection_profile?.mode, config.connection_modes)],
     ["SQL Server", config.server],
     ["База данных", config.database],
     ["ODBC-драйвер", config.driver],
@@ -133,13 +139,21 @@ function renderConfig(data) {
     + (gradeCandidateRows ? `<div class="config-group"><dt>Таблицы оценок</dt><dd>Источники, найденные автоматически</dd></div>${gradeCandidateRows}` : "");
 }
 
-function fillDatabaseForm(settings) {
+function connectionModeLabel(mode, modes) {
+  return modes?.[mode]?.label || mode || "не задан";
+}
+
+function fillDatabaseForm(settings, profile = {}) {
   if (!settings || !databaseForm) {
     return;
   }
 
+  dbConnectionMode.value = profile.mode || inferConnectionMode(settings.server, settings.connection_string_set);
+  dbHost.value = profile.host || "";
+  dbPort.value = profile.port || "";
+  dbInstance.value = profile.instance || "";
   document.querySelector("#dbDriver").value = settings.driver || "";
-  document.querySelector("#dbServer").value = settings.server || "";
+  dbServer.value = profile.server || settings.server || "";
   document.querySelector("#dbName").value = settings.database || "Academia";
   document.querySelector("#dbTimeout").value = settings.timeout || 30;
   document.querySelector("#dbTrusted").checked = Boolean(settings.trusted_connection);
@@ -148,12 +162,59 @@ function fillDatabaseForm(settings) {
   document.querySelector("#dbEncrypt").value = settings.encrypt || "no";
   document.querySelector("#dbTrustCert").value = settings.trust_server_certificate || "yes";
   document.querySelector("#dbConnectionString").value = "";
+  syncConnectionModeFields();
+}
+
+function inferConnectionMode(server, hasConnectionString) {
+  if (hasConnectionString) {
+    return "connection_string";
+  }
+  const normalized = String(server || "").toLowerCase();
+  if (normalized === "localhost,1433" || normalized === "127.0.0.1,1433") {
+    return "local";
+  }
+  if (normalized.includes("\\")) {
+    return "dhcp";
+  }
+  if (normalized.includes(",")) {
+    return "static";
+  }
+  return "manual";
+}
+
+function syncConnectionModeFields() {
+  const mode = dbConnectionMode.value;
+  const visibleFields = {
+    local: new Set(["host", "port"]),
+    static: new Set(["host", "port"]),
+    dhcp: new Set(["host", "port", "instance"]),
+    manual: new Set(["server"]),
+    connection_string: new Set(["connection_string"]),
+  }[mode] || new Set(["server"]);
+
+  document.querySelectorAll("[data-connection-field]").forEach((field) => {
+    field.hidden = !visibleFields.has(field.dataset.connectionField);
+  });
+
+  dbServer.closest("label").hidden = !visibleFields.has("server");
+  document.querySelector(".connection-string-field").hidden = !visibleFields.has("connection_string");
+
+  if (mode === "local") {
+    dbHost.value = "localhost";
+    dbPort.value = "1433";
+    dbInstance.value = "";
+    dbServer.value = "localhost,1433";
+  }
 }
 
 function collectDatabaseForm() {
   return {
+    connection_mode: dbConnectionMode.value,
+    host: dbHost.value.trim(),
+    port: dbPort.value.trim(),
+    instance: dbInstance.value.trim(),
     driver: document.querySelector("#dbDriver").value.trim(),
-    server: document.querySelector("#dbServer").value.trim(),
+    server: dbServer.value.trim(),
     database: document.querySelector("#dbName").value.trim() || "Academia",
     timeout: Number(document.querySelector("#dbTimeout").value || 30),
     trusted_connection: document.querySelector("#dbTrusted").checked,
@@ -314,6 +375,7 @@ tabButtons.forEach((button) => {
 configButton.addEventListener("click", refreshConfig);
 logButton.addEventListener("click", refreshLog);
 clearLogButton.addEventListener("click", clearLog);
+dbConnectionMode.addEventListener("change", syncConnectionModeFields);
 databaseForm.addEventListener("submit", saveDatabaseSettings);
 
 refreshStatus();

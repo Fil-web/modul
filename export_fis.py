@@ -199,6 +199,13 @@ def split_csv(value: str) -> List[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def get_int_setting(section: Any, key: str, default: int) -> int:
+    if hasattr(section, "getint"):
+        return section.getint(key, fallback=default)
+    value = section.get(key, default)
+    return int(value or default)
+
+
 def resolve_path(base_dir: Path, value: str, default: str = "") -> Optional[Path]:
     raw_value = (value or default).strip()
     if not raw_value:
@@ -262,7 +269,7 @@ def load_config(config_path: str = "config.ini") -> AppConfig:
             output_file=database_dump.get("output_file", "academia_dump_{date}.xlsx"),
             include_tables=split_csv(database_dump.get("include_tables", "")),
             exclude_tables=split_csv(database_dump.get("exclude_tables", "")),
-            row_limit=database_dump.getint("row_limit", fallback=0),
+            row_limit=get_int_setting(database_dump, "row_limit", 0),
         ),
     )
 
@@ -2862,4 +2869,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

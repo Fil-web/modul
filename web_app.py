@@ -34,6 +34,48 @@ from export_fis import (
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATH = BASE_DIR / "config.ini"
+CONNECTION_MODES = {
+    "local": {
+        "label": "Локальный SQL Server",
+        "description": "SQL Server запущен на этом компьютере или в Docker на порту 1433.",
+        "server": "localhost,1433",
+        "host": "localhost",
+        "port": "1433",
+        "instance": "",
+    },
+    "static": {
+        "label": "Статический IP/порт",
+        "description": "Подключение к серверу с постоянным адресом и TCP-портом.",
+        "server": "",
+        "host": "",
+        "port": "1433",
+        "instance": "",
+    },
+    "dhcp": {
+        "label": "DHCP / имя компьютера",
+        "description": "Подключение по имени компьютера или named instance, когда IP может меняться.",
+        "server": "",
+        "host": "",
+        "port": "",
+        "instance": "SQLEXPRESS",
+    },
+    "manual": {
+        "label": "Строка сервера вручную",
+        "description": "Точное значение поля SERVER для ODBC, например localhost\\SQLEXPRESS.",
+        "server": "",
+        "host": "",
+        "port": "",
+        "instance": "",
+    },
+    "connection_string": {
+        "label": "Полная строка подключения",
+        "description": "Используется готовая ODBC connection string.",
+        "server": "",
+        "host": "",
+        "port": "",
+        "instance": "",
+    },
+}
 
 app = Flask(__name__)
 app.config["JSON_AS_ASCII"] = False
@@ -171,6 +213,7 @@ def summary_to_dict(summary: Optional[ExportSummary]) -> Optional[Dict[str, Any]
 def config_snapshot(config_path: Path = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
     config = load_config(str(config_path))
     database_settings = database_config_to_public_dict(config.database)
+    connection_profile = read_connection_profile(config_path)
     return {
         "config_path": str(config_path),
         "server": config.database.server,
@@ -178,6 +221,8 @@ def config_snapshot(config_path: Path = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
         "driver": config.database.driver,
         "trusted_connection": config.database.trusted_connection,
         "database_settings": database_settings,
+        "connection_profile": connection_profile,
+        "connection_modes": CONNECTION_MODES,
         "output_dir": str(config.paths.output_dir),
         "errors_log": str(config.paths.errors_log),
         "student_card_template": str(config.paths.student_card_template or ""),
@@ -192,6 +237,93 @@ def config_snapshot(config_path: Path = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
         "use_templates": config.paths.use_templates,
         "required_date_fields": config.validation.required_date_fields,
     }
+
+
+def read_connection_profile(config_path: Path) -> Dict[str, str]:
+    parser = configparser.ConfigParser()
+    parser.read(config_path, encoding="utf-8")
+    profile = parser["connection_profile"] if parser.has_section("connection_profile") else {}
+    mode = str(profile.get("mode", "")).strip()
+    if mode not in CONNECTION_MODES:
+        mode = infer_connection_mode(parser)
+
+    preset = CONNECTION_MODES[mode]
+    return {
+        "mode": mode,
+        "host": str(profile.get("host", preset.get("host", ""))).strip(),
+        "port": str(profile.get("port", preset.get("port", ""))).strip(),
+        "instance": str(profile.get("instance", preset.get("instance", ""))).strip(),
+        "server": str(profile.get("server", parser.get("database", "server", fallback=""))).strip(),
+    }
+
+
+def infer_connection_mode(parser: configparser.ConfigParser) -> str:
+    if parser.get("database", "connection_string", fallback="").strip():
+        return "connection_string"
+
+    server = parser.get("database", "server", fallback="").strip().lower()
+    if server in {"localhost,1433", "127.0.0.1,1433"}:
+        return "local"
+    if "\\" in server:
+        return "dhcp"
+    if "," in server:
+        return "static"
+    return "manual"
+
+
+def build_server_value(values: Dict[str, Any]) -> str:
+    mode = str(values.get("connection_mode", "manual")).strip() or "manual"
+    if mode not in CONNECTION_MODES:
+        raise ValueError("Неизвестный режим подключения.")
+
+    host = str(values.get("host", "")).strip()
+    port = str(values.get("port", "")).strip()
+    instance = str(values.get("instance", "")).strip().lstrip("\\")
+    manual_server = str(values.get("server", "")).strip()
+
+    if mode == "local":
+        return "localhost,1433"
+    if mode == "static":
+        if not host:
+            raise ValueError("Для статического подключения укажите IP или DNS-имя сервера.")
+        if not port:
+            port = "1433"
+        if not port.isdigit():
+            raise ValueError("Порт SQL Server должен быть числом.")
+        return f"{host},{port}"
+    if mode == "dhcp":
+        if not host:
+            raise ValueError("Для DHCP/имени компьютера укажите имя компьютера или DNS-адрес.")
+        if instance:
+            return f"{host}\\{instance}"
+        if port:
+            if not port.isdigit():
+                raise ValueError("Порт SQL Server должен быть числом.")
+            return f"{host},{port}"
+        return host
+    if mode == "manual":
+        if not manual_server:
+            raise ValueError("Укажите строку сервера SQL Server.")
+        return manual_server
+
+    return manual_server
+
+
+def update_connection_profile_section(
+    parser: configparser.ConfigParser,
+    values: Dict[str, Any],
+    server: str,
+) -> None:
+    if not parser.has_section("connection_profile"):
+        parser.add_section("connection_profile")
+
+    mode = str(values.get("connection_mode", "manual")).strip() or "manual"
+    profile = parser["connection_profile"]
+    profile["mode"] = mode
+    profile["host"] = str(values.get("host", "")).strip()
+    profile["port"] = str(values.get("port", "")).strip()
+    profile["instance"] = str(values.get("instance", "")).strip().lstrip("\\")
+    profile["server"] = server
 
 
 def build_db_check(config: Any) -> Dict[str, Any]:
@@ -300,6 +432,11 @@ def api_config() -> Any:
         return jsonify({"ok": False, "error": str(exc)}), 400
 
 
+@app.get("/api/connection-modes")
+def api_connection_modes() -> Any:
+    return jsonify({"ok": True, "modes": CONNECTION_MODES})
+
+
 @app.post("/api/database-settings")
 def api_database_settings() -> Any:
     payload = request.get_json(silent=True) or {}
@@ -316,7 +453,16 @@ def api_database_settings() -> Any:
     if values.get("keep_password") and not values.get("password"):
         values["password"] = current_password
 
-    update_database_section(parser, values)
+    try:
+        connection_string = str(values.get("connection_string", "")).strip()
+        mode = str(values.get("connection_mode", "manual")).strip() or "manual"
+        server = "" if mode == "connection_string" and connection_string else build_server_value(values)
+        values["server"] = server
+        update_database_section(parser, values)
+        update_connection_profile_section(parser, values, server)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
     config = load_config(str(config_path))
     config.database = read_database_config(parser["database"])
     db_check = build_db_check(config)
