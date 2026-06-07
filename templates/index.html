@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Выгрузка ФИС ГИА и приема</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <title>Выгрузка ФИС</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v={{ static_version }}">
 </head>
 <body>
   <div class="app-shell">
@@ -13,74 +13,73 @@
         <div class="brand-mark">ФИС</div>
         <div>
           <div class="brand-title">АСУ «ВУЗ»</div>
-          <div class="brand-subtitle">ЧИ ФГБОУ ВО «БГУ»</div>
+          <div class="brand-subtitle">Модуль обмена</div>
         </div>
       </div>
 
       <nav class="nav-list" aria-label="Разделы">
-        <a href="#dashboard" class="nav-item active">Панель выгрузки</a>
-        <a href="#config" class="nav-item">Конфигурация</a>
-        <a href="#log" class="nav-item">Журнал ошибок</a>
+        <button class="nav-item active" type="button" data-tab="dashboard">Выгрузка</button>
+        <button class="nav-item" type="button" data-tab="config">Конфигурация</button>
+        <button class="nav-item" type="button" data-tab="log">Журнал</button>
       </nav>
     </aside>
 
     <main class="content">
-      <section class="topbar" id="dashboard">
+      <section class="topbar">
         <div>
-          <h1>Модуль обмена данными с ФИС</h1>
-          <p>Выгрузка студенческих билетов и зачётных книжек из MS SQL Server в Excel.</p>
+          <h1>Выгрузка студенческих документов</h1>
+          <p>Формирование студенческих билетов и зачётных книжек из Microsoft SQL Server в Excel-шаблоны.</p>
         </div>
         <div class="status-pill" id="statusPill">Готово</div>
       </section>
 
-      <section class="toolbar" aria-label="Управление выгрузкой">
-        <button class="primary-button" id="startButton" type="button">
-          <span class="button-icon" aria-hidden="true">▶</span>
-          Запустить выгрузку
-        </button>
-        <button class="secondary-button" id="configButton" type="button">
-          <span class="button-icon" aria-hidden="true">✓</span>
-          Проверить конфиг
-        </button>
-        <button class="secondary-button" id="logButton" type="button">
-          <span class="button-icon" aria-hidden="true">↻</span>
-          Обновить лог
-        </button>
-      </section>
+      <section class="tab-panel active" id="dashboardPanel" data-panel="dashboard">
+        <section class="toolbar" aria-label="Управление выгрузкой">
+          <button class="primary-button" id="startButton" type="button">
+            <span class="button-icon" aria-hidden="true">▶</span>
+            Запустить выгрузку
+          </button>
+        </section>
 
-      <section class="metrics-grid" aria-label="Сводка">
-        <div class="metric-card">
-          <span class="metric-label">Обработано студентов</span>
-          <strong id="processedStudents">0</strong>
-        </div>
-        <div class="metric-card">
-          <span class="metric-label">Выгружено студентов</span>
-          <strong id="exportedStudents">0</strong>
-        </div>
-        <div class="metric-card">
-          <span class="metric-label">Строк зачётных книжек</span>
-          <strong id="gradeRows">0</strong>
-        </div>
-        <div class="metric-card accent">
-          <span class="metric-label">Ошибок</span>
-          <strong id="errorsCount">0</strong>
-        </div>
-      </section>
-
-      <section class="work-grid">
-        <div class="panel">
-          <div class="panel-header">
-            <h2>Ход выполнения</h2>
-            <span id="runTime">Ожидание запуска</span>
+        <section class="progress-hero" aria-label="Процент выполнения">
+          <div class="progress-orbit">
+            <svg class="progress-ring" viewBox="0 0 120 120" aria-hidden="true">
+              <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
+              <circle class="ring-value" id="progressRing" cx="60" cy="60" r="52"></circle>
+            </svg>
+            <div class="progress-number">
+              <strong id="progressPercent">0%</strong>
+              <span id="runTime">Ожидание запуска</span>
+            </div>
           </div>
-          <div class="progress-track" aria-hidden="true">
-            <div class="progress-bar" id="progressBar"></div>
+          <div class="progress-copy">
+            <h2 id="currentMessage">Готово к запуску</h2>
+            <div class="progress-track">
+              <div class="progress-bar" id="progressBar"></div>
+            </div>
           </div>
-          <div class="current-message" id="currentMessage">Готово к запуску</div>
-          <div class="event-list" id="eventList"></div>
-        </div>
+        </section>
 
-        <div class="panel">
+        <section class="metrics-grid" aria-label="Сводка">
+          <div class="metric-card">
+            <span class="metric-label">Обработано студентов</span>
+            <strong id="processedStudents">0</strong>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Выгружено студентов</span>
+            <strong id="exportedStudents">0</strong>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Строк зачётных книжек</span>
+            <strong id="gradeRows">0</strong>
+          </div>
+          <div class="metric-card accent">
+            <span class="metric-label">Ошибок</span>
+            <strong id="errorsCount">0</strong>
+          </div>
+        </section>
+
+        <section class="panel">
           <div class="panel-header">
             <h2>Результаты</h2>
             <span>Excel-файлы</span>
@@ -88,11 +87,73 @@
           <div class="result-list" id="resultList">
             <div class="empty-state">После успешной выгрузки здесь появятся ссылки на файлы.</div>
           </div>
-        </div>
+        </section>
       </section>
 
-      <section class="work-grid lower">
-        <div class="panel" id="config">
+      <section class="tab-panel" id="configPanel" data-panel="config">
+        <section class="panel connection-panel">
+          <div class="panel-header">
+            <h2>Подключение к базе Academia</h2>
+            <span>SQL Server</span>
+          </div>
+          <form class="connection-form" id="databaseForm">
+            <label>
+              <span>ODBC-драйвер</span>
+              <input id="dbDriver" name="driver" type="text" autocomplete="off" placeholder="ODBC Driver 17 for SQL Server">
+            </label>
+            <label>
+              <span>SQL Server</span>
+              <input id="dbServer" name="server" type="text" autocomplete="off" placeholder="localhost\SQLEXPRESS">
+            </label>
+            <label>
+              <span>База данных</span>
+              <input id="dbName" name="database" type="text" autocomplete="off" placeholder="Academia">
+            </label>
+            <label>
+              <span>Таймаут, сек.</span>
+              <input id="dbTimeout" name="timeout" type="number" min="1" max="300" step="1">
+            </label>
+            <label class="checkbox-field">
+              <input id="dbTrusted" name="trusted_connection" type="checkbox">
+              <span>Windows-авторизация</span>
+            </label>
+            <label>
+              <span>Логин SQL Server</span>
+              <input id="dbUsername" name="username" type="text" autocomplete="username">
+            </label>
+            <label>
+              <span>Пароль SQL Server</span>
+              <input id="dbPassword" name="password" type="password" autocomplete="current-password" placeholder="оставьте пустым, чтобы не менять">
+            </label>
+            <label>
+              <span>Encrypt</span>
+              <input id="dbEncrypt" name="encrypt" type="text" autocomplete="off" placeholder="no">
+            </label>
+            <label>
+              <span>TrustServerCertificate</span>
+              <input id="dbTrustCert" name="trust_server_certificate" type="text" autocomplete="off" placeholder="yes">
+            </label>
+            <label class="connection-string-field">
+              <span>Полная строка подключения</span>
+              <input id="dbConnectionString" name="connection_string" type="password" autocomplete="off" placeholder="необязательно">
+            </label>
+            <div class="form-actions">
+              <button class="secondary-button" id="saveDatabaseButton" type="submit">
+                <span class="button-icon" aria-hidden="true">✓</span>
+                Сохранить и проверить
+              </button>
+              <span class="form-status" id="databaseFormStatus">Настройки не менялись.</span>
+            </div>
+          </form>
+        </section>
+
+        <section class="toolbar" aria-label="Проверка конфигурации">
+          <button class="secondary-button" id="configButton" type="button">
+            <span class="button-icon" aria-hidden="true">✓</span>
+            Проверить конфиг
+          </button>
+        </section>
+        <section class="panel">
           <div class="panel-header">
             <h2>Конфигурация</h2>
             <span>config.ini</span>
@@ -100,19 +161,31 @@
           <dl class="config-list" id="configList">
             <div><dt>Состояние</dt><dd>Нажмите «Проверить конфиг»</dd></div>
           </dl>
-        </div>
+        </section>
+      </section>
 
-        <div class="panel" id="log">
+      <section class="tab-panel" id="logPanel" data-panel="log">
+        <section class="toolbar" aria-label="Журнал">
+          <button class="secondary-button" id="logButton" type="button">
+            <span class="button-icon" aria-hidden="true">↻</span>
+            Обновить лог
+          </button>
+          <button class="secondary-button" id="clearLogButton" type="button">
+            <span class="button-icon" aria-hidden="true">×</span>
+            Очистить лог
+          </button>
+        </section>
+        <section class="panel">
           <div class="panel-header">
             <h2>Журнал ошибок</h2>
             <span>errors.log</span>
           </div>
           <pre class="log-view" id="logView">Лог пока не загружен.</pre>
-        </div>
+        </section>
       </section>
     </main>
   </div>
 
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v={{ static_version }}"></script>
 </body>
 </html>

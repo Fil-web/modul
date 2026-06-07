@@ -8,6 +8,9 @@
 from __future__ import annotations
 
 import argparse
+import configparser
+import logging
+import re
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +18,18 @@ from typing import Any, Dict, List, Optional
 
 from flask import Flask, jsonify, render_template, request, send_file
 
-from export_fis import ExportSummary, load_config, run_export
+from academia_connection import database_config_to_public_dict, read_database_config, update_database_section
+from export_fis import (
+    ExportSummary,
+    connect_to_database,
+    describe_database_schema,
+    find_table_with_columns,
+    find_schema_candidates,
+    load_config,
+    rank_grade_tables,
+    rank_student_person_tables,
+    run_export,
+)
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -23,6 +37,7 @@ DEFAULT_CONFIG_PATH = BASE_DIR / "config.ini"
 
 app = Flask(__name__)
 app.config["JSON_AS_ASCII"] = False
+logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 
 class JobState:
@@ -35,6 +50,7 @@ class JobState:
         self.finished_at: Optional[str] = None
         self.summary: Optional[ExportSummary] = None
         self.events: List[str] = []
+        self.progress_percent = 0
 
     def reset(self) -> None:
         with self.lock:
@@ -44,11 +60,13 @@ class JobState:
             self.started_at = now_text()
             self.finished_at = None
             self.summary = None
+            self.progress_percent = 1
             self.events = [f"{self.started_at} | Запуск выгрузки"]
 
     def add_event(self, message: str) -> None:
         with self.lock:
             self.message = message
+            self.progress_percent = max(self.progress_percent, estimate_progress(message))
             self.events.append(f"{now_text()} | {message}")
             self.events = self.events[-80:]
 
@@ -59,6 +77,7 @@ class JobState:
             self.message = summary.message
             self.finished_at = now_text()
             self.summary = summary
+            self.progress_percent = 100
             self.events.append(f"{self.finished_at} | {summary.message}")
             self.events = self.events[-80:]
 
@@ -73,6 +92,7 @@ class JobState:
                 "finished_at": self.finished_at,
                 "events": list(self.events),
                 "summary": summary,
+                "progress_percent": self.progress_percent,
             }
 
 
@@ -81,6 +101,43 @@ job_state = JobState()
 
 def now_text() -> str:
     return datetime.now().strftime("%H:%M:%S")
+
+
+def estimate_progress(message: str) -> int:
+    if "Загрузка конфигурации" in message:
+        return 3
+    if "Подключение к базе данных" in message:
+        return 7
+    if "Получение списка студентов" in message:
+        return 10
+
+    student_match = re.search(r"Проверка данных студентов:\s*(\d+)(?:/(\d+))?", message)
+    if student_match:
+        current = int(student_match.group(1))
+        total = int(student_match.group(2) or 0)
+        if total:
+            return min(45, 10 + round(current / total * 35))
+        return min(44, 10 + current // 450)
+
+    if "Корректных студентов" in message:
+        return 45
+
+    grade_match = re.search(r"Получение оценок:\s*(\d+)/(\d+)", message)
+    if grade_match:
+        current = int(grade_match.group(1))
+        total = int(grade_match.group(2))
+        if total:
+            return min(88, 45 + round(current / total * 43))
+
+    if "Получение оценок" in message:
+        return 48
+    if "Запись файла студенческих билетов" in message:
+        return 90
+    if "Запись файла зачётных книжек" in message:
+        return 96
+    if "Выгрузка завершена" in message:
+        return 100
+    return 1
 
 
 def safe_path(path: Optional[Path]) -> Optional[str]:
@@ -105,23 +162,104 @@ def summary_to_dict(summary: Optional[ExportSummary]) -> Optional[Dict[str, Any]
         "errors_log": safe_path(summary.errors_log),
         "student_cards_path": safe_path(summary.student_cards_path),
         "grade_books_path": safe_path(summary.grade_books_path),
+        "database_dump_path": safe_path(summary.database_dump_path),
+        "database_dump_tables": summary.database_dump_tables,
+        "database_dump_rows": summary.database_dump_rows,
     }
 
 
 def config_snapshot(config_path: Path = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
     config = load_config(str(config_path))
+    database_settings = database_config_to_public_dict(config.database)
     return {
         "config_path": str(config_path),
         "server": config.database.server,
         "database": config.database.database,
         "driver": config.database.driver,
         "trusted_connection": config.database.trusted_connection,
+        "database_settings": database_settings,
         "output_dir": str(config.paths.output_dir),
         "errors_log": str(config.paths.errors_log),
+        "student_card_template": str(config.paths.student_card_template or ""),
+        "grade_book_template": str(config.paths.grade_book_template or ""),
         "use_stored_procedure": config.use_stored_procedure,
+        "export_mode": config.export_mode,
+        "database_dump_enabled": config.database_dump.enabled,
+        "database_dump_output_file": config.database_dump.output_file,
+        "database_dump_include_tables": config.database_dump.include_tables,
+        "database_dump_exclude_tables": config.database_dump.exclude_tables,
+        "database_dump_row_limit": config.database_dump.row_limit,
         "use_templates": config.paths.use_templates,
         "required_date_fields": config.validation.required_date_fields,
     }
+
+
+def build_db_check(config: Any) -> Dict[str, Any]:
+    try:
+        connection = connect_to_database(config)
+        try:
+            cursor = connection.cursor()
+            cursor.execute("SELECT DB_NAME()")
+            database_name = cursor.fetchone()[0]
+            schema = describe_database_schema(connection)
+            tables_count = len(schema)
+            candidates = find_schema_candidates(schema)
+            student_source = find_table_with_columns(
+                connection,
+                (
+                    "FIO",
+                    "NewFIO",
+                    "DBorn",
+                    "POLIS",
+                    "SNILS",
+                    "Course",
+                    "CodTypeEdu",
+                    "CodFormStudy",
+                    "NameGrup",
+                ),
+                min_score=3,
+            )
+            person_candidates = (
+                rank_student_person_tables(schema, student_source)[:12]
+                if student_source
+                else []
+            )
+            grade_candidates = rank_grade_tables(schema)[:12]
+            return {
+                "ok": True,
+                "message": f"Подключение успешно: {database_name}, таблиц к выгрузке: {tables_count}",
+                "database": database_name,
+                "tables_count": tables_count,
+                "candidates": candidates,
+                "student_source": student_source["full_name"] if student_source else "",
+                "person_candidates": [
+                    {
+                        "full_name": table["full_name"],
+                        "score": table["score"],
+                        "columns": [column["name"] for column in table["columns"]],
+                    }
+                    for table in person_candidates
+                ],
+                "grade_candidates": [
+                    {
+                        "full_name": table["full_name"],
+                        "score": table["score"],
+                        "columns": [column["name"] for column in table["columns"]],
+                    }
+                    for table in grade_candidates
+                ],
+                "tables": [
+                    {
+                        "full_name": table["full_name"],
+                        "columns": [column["name"] for column in table["columns"]],
+                    }
+                    for table in schema[:80]
+                ],
+            }
+        finally:
+            connection.close()
+    except Exception as exc:
+        return {"ok": False, "message": f"Ошибка подключения: {exc}"}
 
 
 def run_job(config_path: Path) -> None:
@@ -141,16 +279,69 @@ def run_job(config_path: Path) -> None:
 
 @app.get("/")
 def index() -> str:
-    return render_template("index.html")
+    static_version = int(
+        max(
+            (BASE_DIR / "static" / "app.js").stat().st_mtime,
+            (BASE_DIR / "static" / "styles.css").stat().st_mtime,
+        )
+    )
+    return render_template("index.html", static_version=static_version)
 
 
 @app.get("/api/config")
 def api_config() -> Any:
     config_path = Path(request.args.get("config", DEFAULT_CONFIG_PATH)).resolve()
     try:
-        return jsonify({"ok": True, "config": config_snapshot(config_path)})
+        config = load_config(str(config_path))
+        snapshot = config_snapshot(config_path)
+        db_check = build_db_check(config)
+        return jsonify({"ok": True, "config": snapshot, "db_check": db_check})
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.post("/api/database-settings")
+def api_database_settings() -> Any:
+    payload = request.get_json(silent=True) or {}
+    config_path = Path(payload.get("config", DEFAULT_CONFIG_PATH)).resolve()
+
+    if config_path != DEFAULT_CONFIG_PATH.resolve():
+        return jsonify({"ok": False, "error": "Можно менять только основной config.ini проекта."}), 403
+
+    parser = configparser.ConfigParser()
+    parser.read(config_path, encoding="utf-8")
+
+    current_password = parser.get("database", "password", fallback="")
+    values = dict(payload)
+    if values.get("keep_password") and not values.get("password"):
+        values["password"] = current_password
+
+    update_database_section(parser, values)
+    config = load_config(str(config_path))
+    config.database = read_database_config(parser["database"])
+    db_check = build_db_check(config)
+    if not db_check["ok"]:
+        return jsonify(
+            {
+                "ok": False,
+                "error": db_check["message"],
+                "config": config_snapshot(config_path),
+                "db_check": db_check,
+            }
+        ), 400
+
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    with config_path.open("w", encoding="utf-8") as config_file:
+        parser.write(config_file)
+
+    return jsonify(
+        {
+            "ok": True,
+            "message": "Настройки подключения сохранены.",
+            "config": config_snapshot(config_path),
+            "db_check": build_db_check(config),
+        }
+    )
 
 
 @app.post("/api/start")
@@ -187,6 +378,31 @@ def api_log() -> Any:
 
     lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]
     return jsonify({"ok": True, "exists": True, "lines": lines})
+
+
+@app.post("/api/log/clear")
+def api_log_clear() -> Any:
+    with job_state.lock:
+        if job_state.running:
+            return jsonify({"ok": False, "error": "Нельзя очистить лог во время выгрузки"}), 409
+
+    try:
+        config = load_config(str(DEFAULT_CONFIG_PATH))
+        log_path = config.paths.errors_log
+    except Exception:
+        log_path = BASE_DIR / "errors.log"
+
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text("", encoding="utf-8")
+
+    with job_state.lock:
+        job_state.events = []
+        if job_state.status == "error":
+            job_state.status = "idle"
+            job_state.message = "Лог очищен"
+            job_state.summary = None
+
+    return jsonify({"ok": True, "message": "Лог очищен"})
 
 
 @app.get("/download")

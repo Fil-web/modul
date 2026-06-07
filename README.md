@@ -29,8 +29,30 @@ cp config.ini.example config.ini
 
 - `[database]` — сервер, база данных, способ авторизации или готовая `connection_string`;
 - `[paths]` — папка выгрузки, лог ошибок, опциональные Excel-шаблоны;
-- `[export]` — формат дат и способ получения оценок;
+- `[export]` — режим выгрузки, формат дат и способ получения оценок;
+- `[database_dump]` — параметры выгрузки таблиц базы в один Excel-файл;
 - `[validation]` — строгость проверки данных.
+
+Для базы Microsoft SQL Server 2019 `Academia` можно оставить режим:
+
+```ini
+[database]
+server = localhost
+database = Academia
+trusted_connection = yes
+
+[export]
+mode = database_dump
+
+[database_dump]
+enabled = true
+output_file = academia_dump_{date}.xlsx
+include_tables =
+exclude_tables =
+row_limit = 0
+```
+
+В режиме `database_dump` модуль получает список пользовательских таблиц из `sys.tables` и выгружает каждую таблицу на отдельный лист Excel. Если нужно выгрузить только часть таблиц, заполните `include_tables` именами таблиц или `schema.table`; `row_limit = 0` означает без лимита.
 
 ## Запуск
 

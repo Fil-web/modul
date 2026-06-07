@@ -1,0 +1,15 @@
+.git
+.agents
+.codex
+.venv
+__pycache__
+*.pyc
+*.pyo
+*.log
+output
+.vscode
+config.ini
+*.xlsx
+*.xls
+*.docx
+*.pdf

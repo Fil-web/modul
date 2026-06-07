@@ -4,8 +4,8 @@
 connection_string =
 
 driver = ODBC Driver 18 for SQL Server
-server = localhost
-database = ASU_VUZ
+server = localhost\SQLEXPRESS
+database = Academia
 
 ; Для Windows-аутентификации оставьте trusted_connection = yes.
 ; Для SQL-аутентификации поставьте no и заполните username/password.
@@ -25,15 +25,31 @@ errors_log = errors.log
 ; Если появятся официальные шаблоны, укажите пути и включите use_templates.
 student_card_template =
 grade_book_template =
-use_templates = false
+use_templates = true
 template_start_row = 2
 
 [export]
+; fis: сформировать файлы для ФИС по таблицам Students/StudyInfo/GradeRecords
+; database_dump: выгрузить таблицы базы в один Excel-файл для дальнейшей обработки
+mode = fis
+
 date_format = DD.MM.YYYY
 
 ; true: оценки берутся через EXEC sp_GetStudentGrades ?
 ; false: оценки берутся прямым SELECT из GradeRecords
 use_stored_procedure = true
+
+[database_dump]
+enabled = false
+output_file = academia_dump_{date}.xlsx
+
+; Пустое значение означает все пользовательские таблицы.
+; Можно указывать имя таблицы или schema.table, например dbo.Students,dbo.StudyInfo.
+include_tables =
+exclude_tables =
+
+; 0 = без лимита. Для пробной выгрузки можно поставить, например, 1000.
+row_limit = 0
 
 [validation]
 ; В реальных данных отчество может отсутствовать. Для строгой проверки ФИО оставьте true.

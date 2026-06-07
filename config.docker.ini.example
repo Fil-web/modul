@@ -1,0 +1,43 @@
+[database]
+connection_string =
+driver = ODBC Driver 18 for SQL Server
+
+; В Docker localhost означает сам контейнер. Для SQL Server на Windows-хосте
+; используйте host.docker.internal. Если включен TCP/IP и порт 1433:
+; server = host.docker.internal,1433
+server = host.docker.internal\SQLEXPRESS
+database = Academia
+
+; Windows-аутентификация из Linux-контейнера обычно не работает без Kerberos.
+; Для Docker проще создать SQL-логин в SQL Server и указать его ниже.
+trusted_connection = no
+username = academia_user
+password = change_me
+
+encrypt = yes
+trust_server_certificate = yes
+timeout = 30
+
+[paths]
+output_dir = output
+errors_log = errors.log
+student_card_template = /app/xlsx_templates/student_card.xlsx
+grade_book_template = /app/xlsx_templates/grade_book.xlsx
+use_templates = true
+template_start_row = 2
+
+[export]
+mode = fis
+date_format = DD.MM.YYYY
+use_stored_procedure = true
+
+[database_dump]
+enabled = false
+output_file = academia_dump_{date}.xlsx
+include_tables =
+exclude_tables =
+row_limit = 0
+
+[validation]
+require_middle_name = true
+required_date_fields = birthDate,enrollmentDate,orderDate
